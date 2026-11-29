@@ -1,11 +1,10 @@
 // =========================================================================
 // Power-history ring buffer + dedicated-NVS persistence (Heizstabsteuerung).
-// Adapted from the Poolcontroller10 history module.
 //
-// STORAGE:
-//   - Short-term: 5min average, 2 days retention = 576 samples
-//   - Long-term: 15min average (downsampled), 14 days retention = 1344 samples
-//     (so ~12 days remain at 15min resolution after the 2-day short window)
+// STORAGE (three tiers):
+//   - Ultra-short: 30s average, 4 h retention  = 480 samples
+//   - Short-term:  1min average, 12 h retention = 720 samples
+//   - Long-term:   30min average (downsampled), 14 days = 672 samples
 //
 // Persistence: chunked blobs in the dedicated `histdata` NVS partition (see
 // partitions_heater.csv). Survives firmware OTA *and* `pio run -t uploadfs`.
@@ -17,13 +16,17 @@
 
 namespace History {
 
-// Short-term: 5min average, 2 days = 576 samples
-static constexpr size_t CAPACITY_SHORT = 576;
-static constexpr uint32_t INTERVAL_SHORT_SEC = 300;  // 5 minutes
+// Ultra-short: 30s average, 4 h = 480 samples
+static constexpr size_t CAPACITY_ULTRA = 480;
+static constexpr uint32_t INTERVAL_ULTRA_SEC = 30;   // 30 seconds
 
-// Long-term: 15min average, 14 days = 1344 samples
-static constexpr size_t CAPACITY_LONG = 1344;
-static constexpr uint32_t INTERVAL_LONG_SEC = 900;  // 15 minutes
+// Short-term: 1min average, 12 h = 720 samples
+static constexpr size_t CAPACITY_SHORT = 720;
+static constexpr uint32_t INTERVAL_SHORT_SEC = 60;  // 1 minute
+
+// Long-term: 30min average, 14 days = 672 samples
+static constexpr size_t CAPACITY_LONG = 672;
+static constexpr uint32_t INTERVAL_LONG_SEC = 1800;  // 30 minutes
 
 // 16-byte sample. Powers in W (int16 range), Temperaturen in 0.1 °C.
 // INT16_MIN als Sentinel = "kein Wert" (Sensor nicht verfügbar/zugewiesen).

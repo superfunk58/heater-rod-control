@@ -36,6 +36,7 @@ extern int MAX_HEATER_ROD_TEMP_C;
 extern float correctionGain;
 extern volatile bool pumpmanualpower;
 extern bool pumpautocontrolled;
+extern volatile bool pumpAutoMode;
 extern volatile bool regulating_power;
 extern bool heating;
 extern int DACoutput;
@@ -44,7 +45,8 @@ extern unsigned long PUMP_MIN_RUNTIME_MS;
 extern unsigned long PUMP_CYCLE_INTERVAL_MIN;
 extern unsigned long PUMP_CYCLE_DURATION_SEC;
 extern bool  PUMP_TEMP_COND_ENABLED;
-extern float PUMP_TEMP_HYST_C;
+extern float PUMP_TEMP_ON_ABOVE_C;
+extern float PUMP_TEMP_OFF_BELOW_C;
 extern unsigned long lastPowerDrawUpdate;
 extern bool  VOL_ENABLED;
 extern int   VOL_WINDOW_MIN;
@@ -109,7 +111,7 @@ volatile bool webserver_logPushPending = false;
 //
 // Fix: a dedicated SSE task does all events.send() calls. The loop task copies
 // the payload into a shared buffer and notifies the SSE task (non-blocking). If
-// the SSE task is still busy, the update is dropped — the 2s telemetry heartbeat
+// the SSE task is still busy, the update is dropped — the 1s telemetry heartbeat
 // re-syncs the UI automatically.
 static TaskHandle_t      s_sseTask = nullptr;
 static SemaphoreHandle_t s_sseBusy = nullptr;   // available = SSE task is idle
@@ -297,6 +299,8 @@ static esp_err_t handleCmd(PsychicRequest *req) {
   bool persist = false;
   if      (!strcmp(cmd, "pump_on"))      { pumpmanualpower = true;  changed = true; webLog("[UI] cmd: pump_on"); }
   else if (!strcmp(cmd, "pump_off"))     { pumpmanualpower = false; changed = true; webLog("[UI] cmd: pump_off"); }
+  else if (!strcmp(cmd, "pump_auto_on"))  { pumpAutoMode = true;  pumpmanualpower = false; changed = true; webLog("[UI] cmd: pump_auto_on"); }
+  else if (!strcmp(cmd, "pump_auto_off")) { pumpAutoMode = false; changed = true; webLog("[UI] cmd: pump_auto_off"); }
   else if (!strcmp(cmd, "regulate_on"))  { regulating_power = true;  changed = true; persist = true; webLog("[UI] cmd: regulate_on"); }
   else if (!strcmp(cmd, "regulate_off")) { regulating_power = false; changed = true; persist = true; webLog("[UI] cmd: regulate_off"); }
   else if (!strcmp(cmd, "drain_on")) {
@@ -361,8 +365,11 @@ static esp_err_t handleConfig(PsychicRequest *req) {
     if (req->hasParam("pump_temp_cond")) {
       doc["pump_temp_cond"] = req->getParam("pump_temp_cond")->value().c_str();
     }
-    if (req->hasParam("pump_temp_hyst")) {
-      doc["pump_temp_hyst"] = req->getParam("pump_temp_hyst")->value().toFloat();
+    if (req->hasParam("pump_temp_on")) {
+      doc["pump_temp_on"] = req->getParam("pump_temp_on")->value().toFloat();
+    }
+    if (req->hasParam("pump_temp_off")) {
+      doc["pump_temp_off"] = req->getParam("pump_temp_off")->value().toFloat();
     }
     if (req->hasParam("vol_enabled")) {
       doc["vol_enabled"] = req->getParam("vol_enabled")->value().c_str();
@@ -480,11 +487,18 @@ static esp_err_t handleConfig(PsychicRequest *req) {
     local.hasPumpTempCond = true;
     local.pumpTempCond = jsonToBool(doc["pump_temp_cond"]);
   }
-  if (!doc["pump_temp_hyst"].isNull()) {
-    float v = doc["pump_temp_hyst"];
+  if (!doc["pump_temp_on"].isNull()) {
+    float v = doc["pump_temp_on"];
     if (v >= 0.0f && v <= 30.0f) {
-      local.hasPumpTempHyst = true;
-      local.pumpTempHyst = v;
+      local.hasPumpTempOn = true;
+      local.pumpTempOn = v;
+    }
+  }
+  if (!doc["pump_temp_off"].isNull()) {
+    float v = doc["pump_temp_off"];
+    if (v >= 0.0f && v <= 30.0f) {
+      local.hasPumpTempOff = true;
+      local.pumpTempOff = v;
     }
   }
   if (!doc["vol_enabled"].isNull()) {
@@ -620,6 +634,9 @@ static esp_err_t handleParams(PsychicRequest *req) {
   doc["pumpMinRuntime"] = (int)(PUMP_MIN_RUNTIME_MS / 1000);
   doc["pumpCycleInterval"] = (int)PUMP_CYCLE_INTERVAL_MIN;
   doc["pumpCycleDuration"] = (int)PUMP_CYCLE_DURATION_SEC;
+  doc["pumpTempCondEnabled"] = PUMP_TEMP_COND_ENABLED;
+  doc["pumpTempOnAboveC"] = PUMP_TEMP_ON_ABOVE_C;
+  doc["pumpTempOffBelowC"] = PUMP_TEMP_OFF_BELOW_C;
   doc["regulatingPower"] = regulating_power;
   doc["maxBoilerTemp"] = MAX_BOILER_TEMP_C;
   doc["maxHeaterRodTemp"] = MAX_HEATER_ROD_TEMP_C;
@@ -983,7 +1000,7 @@ void webserver_begin() {
   PsychicStaticFileHandler *staticHandler =
       server.serveStatic("/", LittleFS, "/www/");
   staticHandler->setDefaultFile("index.html");
-  staticHandler->setCacheControl("public, max-age=3600");
+  staticHandler->setCacheControl("public, max-age=60");
 
   server.onNotFound([](PsychicRequest *req) -> esp_err_t {
     return req->reply(404, "text/plain", "Not Found");
@@ -1008,7 +1025,7 @@ void webserver_broadcastStatus(const char *json) {
     s_statusPayload[len] = '\0';
   }
   // Offload SSE send to the dedicated task so a slow client can never block
-  // the loop task. If the SSE task is still busy, drop this update — the 2s
+  // the loop task. If the SSE task is still busy, drop this update — the 1s
   // telemetry heartbeat will re-sync the UI.
   if (!webserver_pauseSSE && events.safeCount() > 0 && s_sseBusy) {
     if (xSemaphoreTake(s_sseBusy, 0) == pdTRUE) {

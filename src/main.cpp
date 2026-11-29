@@ -93,6 +93,7 @@ const unsigned long DAC_SETTLE_TIME_MS = 2000;        // Wait this long after DA
 float correctionGain = 0.8f;                          // PI proportional gain (0..1). 0.8 = converge in ~1-2 iterations
 volatile bool pumpmanualpower = false;
 bool pumpautocontrolled = false;
+volatile bool pumpAutoMode = true;  // true = automatic (default), false = manual. Volatile, not persisted to NVS.
 volatile bool regulating_power = true;
 bool HISTORY_AVERAGING = true;       // History: zeit-gewichtetes Mitteln (true) vs. Momentanwert-Snapshot (false)
 bool heating = false;
@@ -193,11 +194,14 @@ unsigned long lastPumpCycleTime  = 0;
 unsigned long cyclePumpStart     = 0;
 bool          cyclePumpActive    = false;
 
-// Pump temperature condition: auto-run during heating only if heater-rod > boiler.
+// Pump temperature condition: auto-run when heater rod is sufficiently above boiler.
 bool  PUMP_TEMP_COND_ENABLED = true;
-// Hysteresis: once pump is on (heater rod > boiler), keep it on until heater rod
-// drops PUMP_TEMP_HYST_C below boiler.  Prevents short cycling around equality.
-float PUMP_TEMP_HYST_C       = 2.0f;
+// ON  when heater rod >= boiler + PUMP_TEMP_ON_ABOVE_C  (rod has accumulated heat)
+// OFF when heater rod <  boiler - PUMP_TEMP_OFF_BELOW_C (rod has cooled below storage)
+// This charges the storage in energy-efficient steps instead of circulating
+// warm water continuously.
+float PUMP_TEMP_ON_ABOVE_C   = 5.0f;   // X: rod must be this many °C above boiler to start
+float PUMP_TEMP_OFF_BELOW_C  = 2.0f;   // Y: rod must drop this many °C below boiler to stop
 
 // Volatility filter for PV power: smooths rapid oscillations.
 bool VOL_ENABLED      = false;
@@ -217,7 +221,7 @@ static bool           s_volatileActive    = false;
 
 // Heartbeat: force a publish every N ms even if nothing changed (liveness signal)
 unsigned long lastTelemetryTime = 0;
-const unsigned long TELEMETRY_INTERVAL = 5000; // 5s heartbeat (reduced from 2s to lower heap churn)
+const unsigned long TELEMETRY_INTERVAL = 1000; // 1s heartbeat
 
 // Rate limit MQTT telemetry publish (SSE is always instant)
 unsigned long lastMqttPublishTime = 0;
@@ -247,10 +251,8 @@ static uint32_t crc32(const char *data, size_t len) {
 }
 
 // Adaptive correction: learns the ratio between requested and actual heater
-// power output. The spline table maps wattneeded → DAC, but mains voltage
-// variation (P ~ V²) and manufacturing tolerance shift the actual power.
-// dacCorrectionFactor scales wattneeded BEFORE spline lookup so the feedforward
-// converges on the true plant response, leaving less work for the P controller.
+// power output. Currently computed but NOT applied to the spline (matches v04
+// classic algorithm). Kept for potential future use.
 //   factor > 1.0 → table under-delivers (ask for more power to compensate)
 //   factor < 1.0 → table over-delivers  (ask for less)
 float dacCorrectionFactor = 1.0f;
@@ -278,6 +280,7 @@ void sendupdate(bool force)
   doc["DACOutput"] = DACoutput;
   doc["pumpmanualpower"] = pumpmanualpower;
   doc["pumpautocontrolled"] = pumpautocontrolled;
+  doc["pumpAutoMode"] = pumpAutoMode;
   doc["Regulating"] = regulating_power;
   doc["powerToConsume"] = powerToConsume;
   doc["zeroFeedTarget"] = ZERO_FEED_IN_TARGET;
@@ -322,6 +325,7 @@ void sendupdate(bool force)
   }
   doc["bootEpoch"] = s_bootEpoch;
   doc["heap"] = ESP.getFreeHeap();
+  doc["minHeap"] = ESP.getMinFreeHeap();
   doc["mqttConnected"] = mqttClient.connected();
   Energy::fillStatus(doc.as<JsonVariant>());
   doc["solarAcPower"] = solarAcPowerValue;
@@ -339,16 +343,16 @@ void sendupdate(bool force)
 
 
   // DS18B20 Temperaturen (ungültig -> null im JSON)
+  // Raw values — no rounding/averaging. 11-bit resolution = 0.125°C steps.
   float tb = TempSensors::getBoilerC();
   float ti = TempSensors::getInletC();
   float to = TempSensors::getOutletC();
   float th = TempSensors::getHeaterRodC();
   auto validT = [](float v) { return v > -50.0f && v < 150.0f; };
-  auto rnd1   = [](float v) { return roundf(v * 10.0f) / 10.0f; };
-  if (!validT(tb)) doc["t_boiler"] = nullptr; else doc["t_boiler"] = rnd1(tb);
-  if (!validT(ti)) doc["t_inlet"]  = nullptr; else doc["t_inlet"]  = rnd1(ti);
-  if (!validT(to)) doc["t_outlet"] = nullptr; else doc["t_outlet"] = rnd1(to);
-  if (!validT(th)) doc["t_hrod"]   = nullptr; else doc["t_hrod"]   = rnd1(th);
+  if (!validT(tb)) doc["t_boiler"] = nullptr; else doc["t_boiler"] = tb;
+  if (!validT(ti)) doc["t_inlet"]  = nullptr; else doc["t_inlet"]  = ti;
+  if (!validT(to)) doc["t_outlet"] = nullptr; else doc["t_outlet"] = to;
+  if (!validT(th)) doc["t_hrod"]   = nullptr; else doc["t_hrod"]   = th;
 
   // Pump cycle countdown (-1 = disabled, 0 = active, >0 = seconds remaining)
   {
@@ -381,7 +385,8 @@ void sendupdate(bool force)
 
   // Volatility filter status (nur Zustand, keine internen Fensterdaten)
   doc["pumpTempCondEnabled"] = PUMP_TEMP_COND_ENABLED;
-  doc["pumpTempHystC"]       = PUMP_TEMP_HYST_C;
+  doc["pumpTempOnAboveC"]    = PUMP_TEMP_ON_ABOVE_C;
+  doc["pumpTempOffBelowC"]   = PUMP_TEMP_OFF_BELOW_C;
   doc["volEnabled"]          = VOL_ENABLED;
   doc["volActive"]           = s_volatileActive;
 
@@ -902,7 +907,8 @@ static void applyPendingConfig() {
   if (p.hasPumpCycleDuration) PUMP_CYCLE_DURATION_SEC = p.pumpCycleDurationSec;
 
   if (p.hasPumpTempCond) PUMP_TEMP_COND_ENABLED = p.pumpTempCond;
-  if (p.hasPumpTempHyst) PUMP_TEMP_HYST_C = p.pumpTempHyst;
+  if (p.hasPumpTempOn)   PUMP_TEMP_ON_ABOVE_C  = p.pumpTempOn;
+  if (p.hasPumpTempOff)  PUMP_TEMP_OFF_BELOW_C = p.pumpTempOff;
 
   if (p.hasVolEnabled) VOL_ENABLED = p.volEnabled;
   if (p.hasHistoryAveraging) {
@@ -969,10 +975,12 @@ void drainService() {
 }
 
 void loop() {
-  // Heap watchdog: PsychicHttp allocates/frees String objects on every HTTP
-  // request and SSE send. Over time this fragments the heap until a large
-  // contiguous allocation fails and the device crashes. Monitor free heap and
-  // restart pre-emptively before exhaustion.
+  // Heap monitoring: log warnings when free heap drops. PsychicHttp's
+  // events.send() allocates/frees a String on every SSE push (~every 2-5s);
+  // over time this fragments the heap. The codebase already uses static
+  // arenas and fixed buffers for all hot paths, so fragmentation is limited
+  // to PsychicHttp internals which we can't control. Restart only as a last
+  // resort at 8KB (well below typical idle ~80KB).
   {
     static unsigned long s_lastHeapCheck = 0;
     const unsigned long now = millis();
@@ -980,11 +988,10 @@ void loop() {
       s_lastHeapCheck = now;
       uint32_t freeHeap = ESP.getFreeHeap();
       uint32_t minHeap = ESP.getMinFreeHeap();
-      if (freeHeap < 12000) {
+      if (freeHeap < 8000) {
         webLog("[Heap] CRITICAL free=%u min=%u -> saving and restarting", freeHeap, minHeap);
         History::saveNow();
         Energy::saveNow();
-        delay(100);
         ESP.restart();
       }
       if (freeHeap < 20000) {
@@ -1290,12 +1297,13 @@ void loop() {
                      (currentMillis - heatingStoppedAt) < PUMP_MIN_RUNTIME_MS);
   if (heatingStoppedAt != 0 && !inCoastdown) heatingStoppedAt = 0;  // abgelaufen
 
-  // Pump temperature condition WITH HYSTERESIS:
-  //   ON  when heater rod > boiler           (rod is delivering heat)
-  //   OFF when heater rod < boiler - HYST_C  (rod has dropped clearly below boiler)
+  // Pump temperature condition WITH SEPARATE ON/OFF THRESHOLDS:
+  //   ON  when heater rod >= boiler + PUMP_TEMP_ON_ABOVE_C  (rod has enough heat to charge storage)
+  //   OFF when heater rod <  boiler - PUMP_TEMP_OFF_BELOW_C (rod has cooled below storage)
   //   between → keep previous state (latched)
-  // This prevents short-cycling around equality and lets the pump finish
-  // recovering remaining heat from the rod after heating stops.
+  // This charges the storage in energy-efficient steps: the rod heats up, then
+  // the pump transfers heat to the storage in one go, instead of circulating
+  // warm water continuously.
   bool heatingTempMet = true;
   bool tempDiffOn = false;
   if (PUMP_TEMP_COND_ENABLED) {
@@ -1303,9 +1311,9 @@ void loop() {
     float tHrod = TempSensors::getHeaterRodC();
     float tBoil = TempSensors::getBoilerC();
     if (tHrod > -50.0f && tHrod < 150.0f && tBoil > -50.0f && tBoil < 150.0f) {
-      if (tHrod > tBoil) {
+      if (tHrod >= tBoil + PUMP_TEMP_ON_ABOVE_C) {
         s_tempHystOn = true;
-      } else if (tHrod < tBoil - PUMP_TEMP_HYST_C) {
+      } else if (tHrod < tBoil - PUMP_TEMP_OFF_BELOW_C) {
         s_tempHystOn = false;
       }
       heatingTempMet = s_tempHystOn;
@@ -1330,7 +1338,7 @@ void loop() {
     if ((currentMillis - cyclePumpStart) >= durMs) cyclePumpActive = false;
   }
 
-  const bool autoOn = (heating && heatingTempMet) || inCoastdown || cyclePumpActive || tempDiffOn;
+  const bool autoOn = pumpAutoMode && ((heating && heatingTempMet) || inCoastdown || cyclePumpActive || tempDiffOn);
   pumpautocontrolled = autoOn;   // single source of truth für Status-JSON
   bool pumpShouldBeOn = autoOn || pumpmanualpower;
 

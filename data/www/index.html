@@ -121,7 +121,7 @@ input:focus,select:focus{outline:none;border-color:#38bdf8}
 <div class="led"><div class="ld" id="lHeat"></div>Heizstab EIN</div>
 <div class="led"><div class="ld" id="lPump"></div>Pumpe EIN</div>
 <div class="led"><div class="ld" id="lCoast"></div>Nachlauf <span id="sCoast" style="font-variant-numeric:tabular-nums;color:#94a3b8"></span></div>
-<div class="led"><div class="ld" id="lAuto"></div>Pumpe Auto</div>
+<div class="led"><div class="ld" id="lAuto"></div>Pumpe Auto-Modus</div>
 <div class="led"><div class="ld" id="lCycle"></div>Zyklus aktiv</div>
 </div>
 <div id="pumpCountdownBanner" style="margin-top:12px;padding:10px 14px;border-radius:8px;background:#0f172a;border:1px solid #1e293b;">
@@ -179,9 +179,10 @@ input:focus,select:focus{outline:none;border-color:#38bdf8}
 <div class="card"><div class="title">Manuelle Steuerung</div>
 <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
 <button id="bReg" class="blg" type="button">Regelung &mdash;</button>
-<button id="bPump" class="blg" type="button">Pumpe &mdash;</button>
+<button id="bPumpMode" class="blg" type="button">Pumpe Auto</button>
+<button id="bPump" class="blg" type="button" style="display:none">Pumpe &mdash;</button>
 </div>
-<div class="hint" style="margin-top:10px">Wenn die Regelung aktiv ist und Solar&uuml;berschuss vorhanden ist, wird die Pumpe automatisch eingeschaltet. Manueller Pumpenbetrieb &uuml;berschreibt die Automatik. <span id="pumpStatus" style="color:#38bdf8"></span></div>
+<div class="hint" style="margin-top:10px">Im Auto-Modus wird die Pumpe automatisch gesteuert (Heizung, Nachlauf, Zyklus). Im manuellen Modus kann die Pumpe ein/aus geschaltet werden (flüchtig, nicht gespeichert). <span id="pumpStatus" style="color:#38bdf8"></span></div>
 </div>
 </div>
 
@@ -195,6 +196,7 @@ input:focus,select:focus{outline:none;border-color:#38bdf8}
 <div class="m"><div class="ml">Reboots</div><div style="display:flex;gap:8px;align-items:center"><div id="vReboots" class="mv" style="font-size:13px">&mdash;</div><button id="bResetReboots" type="button" class="bm" style="padding:4px 8px;font-size:11px;border-radius:4px">Reset</button></div></div>
 <div class="m"><div class="ml">Letzter Start</div><div id="vBoot" class="mv" style="font-size:13px">&mdash;</div></div>
 <div class="m"><div class="ml">Free Heap</div><div id="vHp" class="mv" style="font-size:13px">&mdash;</div></div>
+<div class="m"><div class="ml">Min Heap</div><div id="vMinHp" class="mv" style="font-size:13px">&mdash;</div></div>
 <div class="m"><div class="ml">RSSI</div><div id="vRs" class="mv" style="font-size:13px">&mdash;</div></div>
 <div class="m"><div class="ml">Netzwerk-Modus</div><div id="vNetMode" class="mv" style="font-size:13px">&mdash;</div></div>
 </div>
@@ -263,7 +265,8 @@ Werte werden live angezeigt und können direkt bearbeitet werden. Speichern übe
 <div class="hint" style="margin-bottom:10px;font-size:12px;color:#94a3b8;">Pumpenlogik und PV-Glättungsfilter. Werden persistent gespeichert.</div>
 <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
 <div class="fg"><div class="switch-row"><label class="switch"><input type="checkbox" id="cPtc"><span class="track"></span></label><span class="switch-label">Temp-Bedingung Pumpe</span></div><div class="hint">Pumpe läuft automatisch nur wenn Heizstab-Fühler &gt; Speicher</div></div>
-<div class="fg"><label>Pump-Hysterese (°C)</label><input type="number" id="cPtHy" step="0.5" min="0" max="30"><div class="hint">Pumpe bleibt an bis Heizstab um X°C unter Speicher liegt (verhindert Pendeln)</div></div>
+<div class="fg"><label>Pumpe EIN bei +X°C über Speicher</label><input type="number" id="cPtOn" step="0.5" min="0" max="30"><div class="hint">Heizstab muss X°C wärmer als Speicher sein, damit Pumpe startet (z.B. 5 = 5°C darüber)</div></div>
+<div class="fg"><label>Pumpe AUS bei -Y°C unter Speicher</label><input type="number" id="cPtOff" step="0.5" min="0" max="30"><div class="hint">Pumpe stoppt wenn Heizstab Y°C unter Speichertemperatur sinkt (z.B. 2 = 2°C darunter)</div></div>
 <div class="fg"><div class="switch-row"><label class="switch"><input type="checkbox" id="cVolEn"><span class="track"></span></label><span class="switch-label">PV-Glättungsfilter aktiv</span></div><div class="hint">Heizung blockiert solange PV-Leistung zu volatil ist</div></div>
 <div class="fg"><label>Glättungs-Fenster (min)</label><input type="number" id="cVolWm" step="1" min="1" max="15"><div class="hint">Zeitfenster für Mittelwert und Schwankungsberechnung (1–15 min)</div></div>
 <div class="fg"><label>Volatiliäts-Schwelle (W)</label><input type="number" id="cVolTh" step="10" min="0" max="5000"><div class="hint">Max. Schwankungsbreite (W) bevor Heizung blockiert wird</div></div>
@@ -318,9 +321,9 @@ Relais schaltet für gewählte Dauer ein, dann automatisch aus. Manuell abbrechb
 
 <div id="p-hist" class="pane">
 <div class="card">
-<div class="hist-controls" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+<div class="hist-controls" style="display:flex;gap:6px;align-items:center;flex-wrap:nowrap;white-space:nowrap;">
 <button type="button" class="hist-back-btn" id="btnHistBack">&#x2190; Zurück</button>
-<select id="histWindowMins" style="padding:10px 14px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;font-size:14px;min-height:40px;touch-action:manipulation;">
+<select id="histWindowMins" style="padding:6px 10px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;font-size:12px;touch-action:manipulation;">
 <option value="60">1 h</option>
 <option value="360" selected>6 h</option>
 <option value="720">12 h</option>
@@ -331,9 +334,9 @@ Relais schaltet für gewählte Dauer ein, dann automatisch aus. Manuell abbrechb
 </select>
 <button type="button" id="btnHistRefresh" class="bm" style="padding:4px 10px;font-size:11px;">&#x21BB;</button>
 <button type="button" id="btnHistPoints" class="bm" style="padding:4px 10px;font-size:11px;" title="Datenpunkte ein-/ausblenden">&#x2022;</button>
-<span id="histStatus" style="font-size:11px;color:#94a3b8;margin-left:4px;flex:1;"></span>
 <a href="/api/history.csv" download="power-history.csv" id="btnHistCsv"
    style="padding:4px 10px;background:#1e293b;color:#94a3b8;border:1px solid #334155;border-radius:6px;text-decoration:none;font-size:11px;">CSV</a>
+<span id="histStatus" style="font-size:11px;color:#94a3b8;margin-left:4px;flex:1;overflow:hidden;text-overflow:ellipsis;"></span>
 </div>
 <div class="hist-chart-wrap" id="histChartWrap">
 <canvas id="histChart" style="width:100%;height:100%;display:block;"></canvas>
@@ -383,7 +386,7 @@ function render(s) {
   setLed('lPump', s.pumpmanualpower || s.pumpautocontrolled);
   setLed('lCoast', s.pumpCoastdown);
   $('sCoast').textContent = (s.pumpCoastdown && s.pumpCoastdownSec > 0) ? s.pumpCoastdownSec + 's' : '';
-  setLed('lAuto', s.pumpautocontrolled);
+  setLed('lAuto', s.pumpAutoMode !== false);
   setLed('lCycle', s.pumpCycleActive);
 
   // Update config input fields with current live values.
@@ -444,32 +447,17 @@ function render(s) {
   $('bReg').textContent = 'Regelung ' + (s.Regulating ? 'EIN' : 'AUS');
   $('bReg').className = 'blg ' + (s.Regulating ? 'bg' : 'bm');
   const pumpOn = s.pumpmanualpower || s.pumpautocontrolled;
+  const autoMode = s.pumpAutoMode !== false;
+  $('bPumpMode').textContent = 'Pumpe ' + (autoMode ? 'Auto' : 'Manuell');
+  $('bPumpMode').className = 'blg ' + (autoMode ? 'bg' : 'bm');
+  $('bPump').style.display = autoMode ? 'none' : '';
   $('bPump').textContent = 'Pumpe ' + (pumpOn ? 'EIN' : 'AUS');
   $('bPump').className = 'blg ' + (pumpOn ? 'bg' : 'bm');
-  const pumpMode = s.pumpmanualpower ? '(manuell)' : s.pumpautocontrolled ? '(automatisch)' : '';
+  const pumpMode = autoMode ? '(automatisch)' : s.pumpmanualpower ? '(manuell)' : '';
   $('pumpStatus').textContent = pumpMode;
   if (s.pumpCoastdown && s.pumpCoastdownSec > 0) {
     $('pumpStatus').textContent = pumpMode + ' — Nachlauf ' + s.pumpCoastdownSec + 's';
   }
-  const upd = (id, v) => {
-    const el = $(id);
-    if (document.activeElement !== el && el.value !== String(v)) {
-      el.value = v;
-    }
-  };
-  upd('cZft', s.zeroFeedTarget);
-  upd('cMax', s.maxHeatingPower);
-  upd('cMin', s.minPowerThreshold);
-  upd('cDb', s.deadband);
-  upd('cPct', s.powerChangeThreshold);
-  upd('cMbt', s.maxBoilerTemp);
-  upd('cMht', s.maxHeaterRodTemp);
-  upd('cGn', Math.round(s.correctionGain * 100));
-  upd('cPmr', s.pumpMinRuntime);
-  upd('cCyi', s.pumpCycleInterval);
-  upd('cCyd', s.pumpCycleDuration);
-  upd('cOwPin', s.onewirePin);
-  upd('cMqttInt', s.mqttStatusInterval);
   if (s.ipAddress !== undefined) $('vIp').textContent = s.ipAddress;
   if (s.wifiSSID !== undefined) $('vSsid').textContent = s.wifiSSID;
   if (s.uptime !== undefined) $('vUp').textContent = fmtUp(s.uptime);
@@ -480,16 +468,17 @@ function render(s) {
       : '—';
   }
   if (s.heap !== undefined) $('vHp').textContent = s.heap + ' B';
+  if (s.minHeap !== undefined) $('vMinHp').textContent = s.minHeap + ' B';
   if (s.rssi !== undefined) $('vRs').textContent = s.rssi + ' dBm';
   if (s.netMode !== undefined) $('vNetMode').textContent = s.netMode.toUpperCase();
   if (s.onewirePin !== undefined) {
     $('vTempBusPin').textContent = 'GPIO' + s.onewirePin;
   }
   // DS18B20 Temperaturen (null = kein Sensor zugewiesen / Lesefehler)
-  $('vTBoiler').textContent  = (s.t_boiler === null || s.t_boiler === undefined) ? '—' : s.t_boiler.toFixed(1) + ' °C';
-  $('vTInlet').textContent   = (s.t_inlet  === null || s.t_inlet  === undefined) ? '—' : s.t_inlet.toFixed(1)  + ' °C';
-  $('vTOutlet').textContent  = (s.t_outlet === null || s.t_outlet === undefined) ? '—' : s.t_outlet.toFixed(1) + ' °C';
-  $('vTHrod').textContent    = (s.t_hrod   === null || s.t_hrod   === undefined) ? '—' : s.t_hrod.toFixed(1)   + ' °C';
+  $('vTBoiler').textContent  = (s.t_boiler === null || s.t_boiler === undefined) ? '—' : s.t_boiler.toFixed(2) + ' °C';
+  $('vTInlet').textContent   = (s.t_inlet  === null || s.t_inlet  === undefined) ? '—' : s.t_inlet.toFixed(2)  + ' °C';
+  $('vTOutlet').textContent  = (s.t_outlet === null || s.t_outlet === undefined) ? '—' : s.t_outlet.toFixed(2) + ' °C';
+  $('vTHrod').textContent    = (s.t_hrod   === null || s.t_hrod   === undefined) ? '—' : s.t_hrod.toFixed(2)   + ' °C';
 
   // Heizstab-Energie
   const fmtWh = wh => {
@@ -575,7 +564,8 @@ function render(s) {
   // Automatik-Filter: populate settings inputs only once (on first status message)
   if (!filterLoaded && s.pumpTempCondEnabled !== undefined) {
     $('cPtc').checked   = s.pumpTempCondEnabled;
-    if (s.pumpTempHystC !== undefined) $('cPtHy').value = s.pumpTempHystC;
+    if (s.pumpTempOnAboveC !== undefined) $('cPtOn').value = s.pumpTempOnAboveC;
+    if (s.pumpTempOffBelowC !== undefined) $('cPtOff').value = s.pumpTempOffBelowC;
     $('cVolEn').checked = s.volEnabled;
     $('cVolWm').value   = s.volWindowMin;
     $('cVolTh').value   = s.volThresholdW;
@@ -610,6 +600,7 @@ async function postCmd(cmd, dur = '') {
 }
 
 $('bReg').onclick = () => postCmd(state.Regulating ? 'regulate_off' : 'regulate_on');
+$('bPumpMode').onclick = () => postCmd(state.pumpAutoMode !== false ? 'pump_auto_off' : 'pump_auto_on');
 $('bPump').onclick = () => postCmd(state.pumpmanualpower ? 'pump_off' : 'pump_on');
 $('bDrain1s').onclick = () => postCmd('drain_on', '1');
 $('bDrain2s').onclick = () => postCmd('drain_on', '2');
@@ -731,7 +722,8 @@ $('bSave').onclick = saveConfig;
 async function saveFilter() {
   const body = new URLSearchParams({
     pump_temp_cond:  $('cPtc').checked  ? '1' : '0',
-    pump_temp_hyst:  $('cPtHy').value || '2',
+    pump_temp_on:   $('cPtOn').value || '5',
+    pump_temp_off:  $('cPtOff').value || '2',
     vol_enabled:     $('cVolEn').checked ? '1' : '0',
     vol_window_min:  $('cVolWm').value || '5',
     vol_threshold_w: $('cVolTh').value || '400',
@@ -816,7 +808,7 @@ function renderTempList() {
   tempScanCache.forEach((s, idx) => {
     const tr = document.createElement('tr');
     tr.style.borderBottom = '1px solid #1e293b';
-    const valTxt = (s.current_c === null || s.current_c === undefined) ? '—' : s.current_c.toFixed(1) + ' °C';
+    const valTxt = (s.current_c === null || s.current_c === undefined) ? '—' : s.current_c.toFixed(2) + ' °C';
     let role = '';
     if (s.rom === tempCfgCache.boiler_rom)  role = 'boiler';
     else if (s.rom === tempCfgCache.inlet_rom)  role = 'inlet';
@@ -881,11 +873,12 @@ $('bTempSave').onclick = tempSave;
 // wird das Dirty-Flag gelöscht.
 const dirtyFields = new Set();
 ['cZft', 'cMax', 'cMin', 'cDb', 'cPct', 'cMbt', 'cMht', 'cGn', 'cPmr', 'cCyi', 'cCyd', 'cOwPin', 'cMqttInt'].forEach(id => {
-  $(id).addEventListener('input', () => dirtyFields.add(id));
-  $(id).addEventListener('keypress', (e) => {
+  const el = $(id);
+  el.addEventListener('input', () => dirtyFields.add(id));
+  el.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      e.target.blur();
+      el.blur();
     }
   });
 });
@@ -955,7 +948,6 @@ setTimeout(() => {
 
 async function loadHistoryData() {
   const mins = parseInt($('histWindowMins').value);
-  const secs = mins * 60;
   let range = '24h';
   if (mins <= 60) range = '1h';
   else if (mins <= 360) range = '6h';
@@ -1007,11 +999,33 @@ function drawHistoryChart() {
   // Chart.js (with spanGaps:false) to draw a visible break instead of a
   // long sloped line across missing intervals.
   //
-  // Gap detection: we look at the actual interval between consecutive
-  // points.  Because the stream mixes 15-min (long-term) and 5-min
-  // (short-term) data, a single global expectedDt doesn't work.  Instead
-  // we use a local adaptive threshold: gap = max(dtSec * 2.5, 1200)
-  // (i.e. at least 20 minutes, or 2.5× the local step).
+  // The stream mixes several resolutions (30s ultra, 1min short, 30min long;
+  // migrated data may still be at 15min). Infer the current local step from
+  // the preceding contiguous samples and flag only steps that are clearly
+  // larger than that local cadence. The previous implementation compared the
+  // gap with a threshold derived from the gap itself, so it could never fire.
+  const gapAfter = new Array(pts.length).fill(false);
+  let nominalStepSec = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const dtSec = pts[i].dt_sec - pts[i - 1].dt_sec;
+    if (dtSec <= 0) continue;
+    if (nominalStepSec === 0) {
+      // Before the local cadence is known, use 1.5× the maximum nominal
+      // long-term step (30min) as an absolute upper bound. This prevents a
+      // reboot/outage at the start of the visible data from becoming the
+      // supposed "normal" step.
+      if (dtSec > 2700) gapAfter[i] = true;
+      else nominalStepSec = dtSec;
+      continue;
+    }
+    const thresholdSec = Math.max(nominalStepSec * 1.5, 45);
+    if (dtSec > thresholdSec) {
+      gapAfter[i] = true;
+    } else if (dtSec >= 10) {
+      nominalStepSec = dtSec;
+    }
+  }
+
   const buildSeries = (key) => {
     const out = [];
     for (let i = 0; i < pts.length; i++) {
@@ -1019,16 +1033,9 @@ function drawHistoryChart() {
       const xMs = (now + p.dt_sec) * 1000;
       // Insert a null marker between this sample and the previous one if
       // the time gap is too large.
-      if (i > 0) {
-        const dtSec = p.dt_sec - pts[i-1].dt_sec;
-        // Adaptive threshold: 2.5× the expected local interval, with a
-        // minimum of 1200s (20 min) to avoid false gaps at the 15-min→5-min
-        // resolution transition.
-        const thresh = Math.max(dtSec > 0 ? dtSec * 2.5 : 1200, 1200);
-        if (dtSec > thresh) {
-          const prevXMs = (now + pts[i-1].dt_sec) * 1000;
-          out.push({ x: prevXMs + (xMs - prevXMs) / 2, y: null });
-        }
+      if (i > 0 && gapAfter[i]) {
+        const prevXMs = (now + pts[i-1].dt_sec) * 1000;
+        out.push({ x: prevXMs + (xMs - prevXMs) / 2, y: null });
       }
       const v = p[key];
       out.push({ x: xMs, y: (v === undefined || v === null) ? null : v });
@@ -1062,6 +1069,13 @@ function drawHistoryChart() {
     }
     return dt.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   };
+
+  // The x-axis always represents the selected time window.  Otherwise a
+  // partially filled history (for example after a reboot or while the 14-day
+  // ring is still filling) would be stretched visually across the whole chart
+  // and look like a complete selected range.
+  const xMax = now * 1000;
+  const xMin = xMax - mins * 60 * 1000;
 
   const ctx = $('histChart').getContext('2d');
   
@@ -1194,8 +1208,10 @@ function drawHistoryChart() {
       },
       scales: {
         x: {
-          type: 'linear',  // linear time axis (epoch ms) for true temporal proportions
+          type: 'linear',
           display: true,
+          min: xMin,
+          max: xMax,
           grid: { color: '#334155' },
           ticks: {
             color: '#94a3b8',

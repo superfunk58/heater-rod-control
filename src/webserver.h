@@ -72,7 +72,8 @@ struct PendingConfig {
   bool hasPumpCycleDuration = false;    unsigned long pumpCycleDurationSec = 0;
 
   bool hasPumpTempCond = false;         bool pumpTempCond = false;
-  bool hasPumpTempHyst = false;         float pumpTempHyst = 0.0f;
+  bool hasPumpTempOn = false;           float pumpTempOn = 0.0f;
+  bool hasPumpTempOff = false;          float pumpTempOff = 0.0f;
 
   bool hasVolEnabled = false;           bool volEnabled = false;
   bool hasHistoryAveraging = false;     bool historyAveraging = false;

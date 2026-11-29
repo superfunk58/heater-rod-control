@@ -8,7 +8,7 @@
 namespace TempSensors {
 
 // ----- Konfiguration -----
-static constexpr uint32_t REQUEST_INTERVAL_MS = 10000;  // alle 10s ein neuer Read
+static constexpr uint32_t REQUEST_INTERVAL_MS = 1000;   // alle 1s ein neuer Read
 static constexpr float    T_MIN_VALID         = -55.0f;  // DS18B20 spec: -55°C to +125°C
 static constexpr float    T_MAX_VALID         = 100.0f;
 static constexpr float    T_POWER_ON_DEFAULT  = 85.0f;   // DS18B20 power-on scratchpad default
@@ -143,7 +143,7 @@ void begin(uint8_t pin) {
   delay(10);
 
   s_dt->begin();
-  s_dt->setResolution(10);            // 10-bit = 187.5ms conversion, 0.25°C precision
+  s_dt->setResolution(11);            // 11-bit = 375ms conversion, 0.125°C precision
   s_dt->setWaitForConversion(true);   // blocking mode — library handles conversion timing
   webLog("[Temp] DallasTemperature library init done (blocking mode)");
   loadMapping();
@@ -157,7 +157,7 @@ void begin(uint8_t pin) {
       s_wire->reset();
       delay(50);
       s_dt->begin();
-      s_dt->setResolution(12);
+      s_dt->setResolution(11);
       s_dt->setWaitForConversion(true);
     }
     uint8_t cnt = s_dt->getDeviceCount();
@@ -217,7 +217,7 @@ void tick() {
   if (now - s_lastReadMs < REQUEST_INTERVAL_MS) return;
   s_lastReadMs = now;
 
-  // Blocking conversion: 10-bit resolution blocks ~187.5ms.
+  // Blocking conversion: 11-bit resolution blocks ~375ms.
   s_dt->requestTemperatures();
 
   // Read all known sensors by ROM address.
