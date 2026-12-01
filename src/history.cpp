@@ -709,6 +709,7 @@ void tickSample(int powerdraw, int wattneeded, int solarpower,
     s_accumCountTOutlet_long = 0;
     s_accumCountTHrod_long   = 0;
     s_accumCount_long = 0;
+    s_accumDuration_long = 0;
     s_accumStartEpoch_long = 0;
   }
 
