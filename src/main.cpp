@@ -53,7 +53,6 @@ void failsafe_off();
 void MQTT_connect();
 void sendupdate(bool force = false);
 void applyDAC(int value, unsigned long now);
-void drainService();
 extern int pendingDACoutput;  // defined next to applyDAC() below
 
 const int numValues = 17;
@@ -107,13 +106,6 @@ const int PUMP_PIN = 23;      // GPIO23 - free pin, drives pump relay
 int ONEWIRE_PIN = 15;         // Default GPIO15 for DS18B20; adjustable via settings
 // I2C uses default Wire pins: SDA=GPIO21, SCL=GPIO22 (handled by DFRobot_GP8XXX)
 
-// Drain-compressor relay ("Entwässern Kompressor"). SSR with LOW-level trigger
-// (LOW = relay ON, HIGH = relay OFF). MUST be HIGH at boot — forced HIGH as the
-// very first action in setup(). Web button triggers a single pulse of at most
-// drainPulseMs, then it returns to HIGH automatically.
-const int DRAIN_PIN = 13;     // GPIO13 - boot-safe output (no strapping role)
-volatile unsigned long drainPulseMs = 3000;  // requested pulse duration (ms), set by HTTP/MQTT
-
 // ---- Network configuration (WiFi vs. W5500 LAN) ---------------------------
 // Persisted in NVS via ConfigStore. NET_MODE selects the interface:
 //   "wifi" = WiFi only (no Ethernet hardware needed)
@@ -129,11 +121,6 @@ char   LAN_IP[16]   = "192.168.178.60"; // static IP for the LAN interface
 char   LAN_GW[16]   = "192.168.178.1";  // gateway
 char   LAN_MASK[16] = "255.255.255.0";  // subnet mask
 char   LAN_DNS[16]  = "192.168.178.1";  // DNS server
-volatile bool drainTriggerReq = false;  // set by HTTP task -> start pulse
-volatile bool drainCancelReq  = false;  // set by HTTP task -> stop pulse early
-bool          drainActive     = false;  // true while relay energized (loop-owned)
-unsigned long drainStartMs    = 0;
-bool          drainOffPending = false;  // flag to publish OFF when MQTT is connected
 
 WiFiClient client;
 // PubSubClient (matches Poolcontroller10). Credentials come from secrets.h
@@ -145,7 +132,6 @@ PubSubClient mqttClient(client);
 // MQTT topics. PubSubClient dispatches incoming messages by topic string via
 // a single callback (onMqttMessage) instead of per-topic subscribe objects.
 static const char* MQTT_TOPIC_STATUS                = "heizstabsteuerung/tele/status";
-static const char* MQTT_TOPIC_DRAIN_STATUS          = "heizstabsteuerung/tele/drain_status";
 static const char* MQTT_TOPIC_POWERDRAW             = "heizstabsteuerung/command/powerdraw";
 static const char* MQTT_TOPIC_REGULATE              = "heizstabsteuerung/command/regulate";
 static const char* MQTT_TOPIC_POWERDRAWSETPOINT     = "heizstabsteuerung/command/powerdrawsetpoint";
@@ -161,11 +147,6 @@ static const char* MQTT_TOPIC_PUMP_CYCLE_INTERVAL   = "heizstabsteuerung/command
 static const char* MQTT_TOPIC_PUMP_CYCLE_DURATION   = "heizstabsteuerung/command/pump_cycle_duration";
 // External sensor (single value)
 static const char* MQTT_TOPIC_SOLAR_AC_POWER        = "solar/ac/power";
-// Drain compressor MQTT commands (for HomeBridge/MQTT-Thing integration)
-static const char* MQTT_TOPIC_DRAIN_1S              = "heizstabsteuerung/command/drain_1s";
-static const char* MQTT_TOPIC_DRAIN_2S              = "heizstabsteuerung/command/drain_2s";
-static const char* MQTT_TOPIC_DRAIN_3S              = "heizstabsteuerung/command/drain_3s";
-static const char* MQTT_TOPIC_DRAIN_10S             = "heizstabsteuerung/command/drain_10s";
 
 // Set inside onMqttMessage() (called synchronously from mqttClient.loop(),
 // i.e. from the loop task -- same threading model as before); drained once
@@ -310,14 +291,6 @@ void sendupdate(bool force)
   doc["uptime"] = uptimeSec;
   doc["rebootCount"] = s_rebootCount;
   doc["brownoutCount"] = s_brownoutCount;
-  doc["drainActive"] = drainActive;
-  if (drainActive) {
-    long remainingMs = (long)drainPulseMs - (long)(millis() - drainStartMs);
-    if (remainingMs < 0) remainingMs = 0;
-    doc["drainRemaining"] = (int)((remainingMs + 999L) / 1000L);
-  } else {
-    doc["drainRemaining"] = 0;
-  }
   // Boot wall-clock epoch: compute once NTP is available (now - uptime).
   {
     time_t nowT; time(&nowT);
@@ -435,11 +408,6 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   memcpy(buf, payload, n);
   buf[n] = '\0';
 
-  if (strcmp(topic, MQTT_TOPIC_DRAIN_1S) == 0 || strcmp(topic, MQTT_TOPIC_DRAIN_2S) == 0 ||
-      strcmp(topic, MQTT_TOPIC_DRAIN_3S) == 0 || strcmp(topic, MQTT_TOPIC_DRAIN_10S) == 0) {
-    webLog("[MQTT] Received - Topic: %s, Payload: %s", topic, buf);
-  }
-
   if (strcmp(topic, MQTT_TOPIC_POWERDRAW) == 0) {
     int newPowerDraw = atoi(buf);
     if (newPowerDraw >= POWERDRAW_MIN_VALID && newPowerDraw <= POWERDRAW_MAX_VALID) {
@@ -520,30 +488,6 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
         solarAcPowerValue = val;
       }
     }
-  } else if (strcmp(topic, MQTT_TOPIC_DRAIN_1S) == 0) {
-    if (strcmp(buf, "ON") == 0 || strcmp(buf, "1") == 0 || strcmp(buf, "true") == 0) {
-      drainPulseMs = 1000;
-      drainTriggerReq = true;
-      webLog("[MQTT] drain_1s triggered");
-    }
-  } else if (strcmp(topic, MQTT_TOPIC_DRAIN_2S) == 0) {
-    if (strcmp(buf, "ON") == 0 || strcmp(buf, "1") == 0 || strcmp(buf, "true") == 0) {
-      drainPulseMs = 2000;
-      drainTriggerReq = true;
-      webLog("[MQTT] drain_2s triggered");
-    }
-  } else if (strcmp(topic, MQTT_TOPIC_DRAIN_3S) == 0) {
-    if (strcmp(buf, "ON") == 0 || strcmp(buf, "1") == 0 || strcmp(buf, "true") == 0) {
-      drainPulseMs = 3000;
-      drainTriggerReq = true;
-      webLog("[MQTT] drain_3s triggered");
-    }
-  } else if (strcmp(topic, MQTT_TOPIC_DRAIN_10S) == 0) {
-    if (strcmp(buf, "ON") == 0 || strcmp(buf, "1") == 0 || strcmp(buf, "true") == 0) {
-      drainPulseMs = 10000;
-      drainTriggerReq = true;
-      webLog("[MQTT] drain_10s triggered");
-    }
   }
 
   // Only persist to NVS when an actual config parameter changed (not for
@@ -578,10 +522,6 @@ static void mqttSubscribeAll() {
   mqttClient.subscribe(MQTT_TOPIC_PUMP_CYCLE_INTERVAL);
   mqttClient.subscribe(MQTT_TOPIC_PUMP_CYCLE_DURATION);
   mqttClient.subscribe(MQTT_TOPIC_SOLAR_AC_POWER);
-  mqttClient.subscribe(MQTT_TOPIC_DRAIN_1S);
-  mqttClient.subscribe(MQTT_TOPIC_DRAIN_2S);
-  mqttClient.subscribe(MQTT_TOPIC_DRAIN_3S);
-  mqttClient.subscribe(MQTT_TOPIC_DRAIN_10S);
 }
 
 void MQTT_connect() {
@@ -709,17 +649,6 @@ void setup() {
   // Poolcontroller10 which never calls esp_task_wdt_* and has no hang/reboot
   // issues. Repeatedly reconfiguring the TWDT here caused several rounds of
   // regressions (permanent hangs, boot-loops) without fixing anything.
-
-  // Drain-compressor relay: force HIGH (OFF) as the very FIRST action on boot.
-  // SSR low-level trigger: HIGH = OFF. Internal pull-up enabled to keep the pin
-  // HIGH during the boot window before setup() runs. External 10k pull-up still
-  // recommended for the pre-bootloader window.
-  pinMode(DRAIN_PIN, OUTPUT);
-  digitalWrite(DRAIN_PIN, HIGH);
-  // Enable internal pull-up: ESP32 Arduino core doesn't have OUTPUT_PULLUP,
-  // so we set the pin HIGH first, then enable pull-up via register.
-  gpio_pullup_en((gpio_num_t)DRAIN_PIN);
-  drainActive = false;
 
   // Initialize status LED
   pinMode(STATUS_LED, OUTPUT);
@@ -938,42 +867,6 @@ static void applyPendingConfig() {
   webserver_ssePushPending = true;
 }
 
-// Drain-compressor relay state machine. Runs on the loop task every iteration,
-// BEFORE any early-return paths, so the max-on time limit is always enforced
-// (even during a WiFi outage or OTA). HTTP handlers only set request flags.
-void drainService() {
-  // Early cancel (manual OFF from UI) takes priority over a fresh trigger.
-  if (drainCancelReq) {
-    drainCancelReq  = false;
-    drainTriggerReq = false;
-    if (drainActive) {
-      digitalWrite(DRAIN_PIN, HIGH);  // SSR low-level trigger: HIGH = OFF
-      drainActive = false;
-      drainOffPending = true;
-      webLog("[Drain] Kompressor-Entwaesserung AUS (manuell)");
-      webserver_ssePushPending = true;
-    }
-    return;
-  }
-  // Start a new pulse on request.
-  if (drainTriggerReq) {
-    drainTriggerReq = false;
-    digitalWrite(DRAIN_PIN, LOW);   // SSR low-level trigger: LOW = ON
-    drainActive  = true;
-    drainStartMs = millis();
-    webLog("[Drain] Kompressor-Entwaesserung AN (max %lus)", drainPulseMs / 1000);
-    webserver_ssePushPending = true;
-  }
-  // Enforce the maximum on-time: auto-return to HIGH (OFF).
-  if (drainActive && (millis() - drainStartMs >= drainPulseMs)) {
-    digitalWrite(DRAIN_PIN, HIGH);  // SSR low-level trigger: HIGH = OFF
-    drainActive = false;
-    drainOffPending = true;
-    webLog("[Drain] Kompressor-Entwaesserung AUS (auto nach %lus)", drainPulseMs / 1000);
-    webserver_ssePushPending = true;
-  }
-}
-
 void loop() {
   // Heap monitoring: log warnings when free heap drops. PsychicHttp's
   // events.send() allocates/frees a String on every SSE push (~every 2-5s);
@@ -999,10 +892,6 @@ void loop() {
       }
     }
   }
-
-  // Drain-compressor pulse: serviced first so the 3 s auto-off limit is
-  // guaranteed regardless of WiFi/OTA early-returns further down.
-  drainService();
 
   // Handle OTA FIRST, before any blocking work.  OneWire critical sections
   // (~750 ms with IRQs off) drop OTA WiFi packets and abort the upload.
@@ -1455,12 +1344,6 @@ void loop() {
   if (g_mqttNeedsFastPowerPush) {
     g_mqttNeedsFastPowerPush = false;
     webserver_broadcastPowerFast(g_fastPowerdraw, g_fastPowerToConsume, g_fastPowerDrawAge);
-  }
-
-  // Publish drain OFF status if pending (only when MQTT is connected)
-  if (drainOffPending && mqttClient.connected()) {
-    drainOffPending = false;
-    mqttClient.publish(MQTT_TOPIC_DRAIN_STATUS, "OFF");
   }
 
   // Drain deferred side effects set inside onMqttMessage() outside the

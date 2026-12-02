@@ -66,12 +66,6 @@ extern char LAN_DNS[16];
 extern bool MQTT_STATUS_ENABLED;
 extern unsigned long MQTT_STATUS_INTERVAL_MS;
 
-// Drain-compressor relay globals (owned by main.cpp)
-extern volatile bool drainTriggerReq;
-extern volatile bool drainCancelReq;
-extern bool                   drainActive;
-extern volatile unsigned long drainPulseMs;
-
 extern void resetRebootCounter();
 
 void sendupdate(bool force);
@@ -106,7 +100,7 @@ volatile bool webserver_logPushPending = false;
 // PsychicHttp's sendEvent() busy-loops on httpd_socket_send() (blocking, flags=0)
 // and retries on timeout. If a client's TCP buffer is full (background tab, slow
 // network), this can block for seconds. Running events.send() on the loop task
-// means a single slow SSE client stalls regulation, drain timer, temp sensors,
+// means a single slow SSE client stalls regulation, temp sensors,
 // and MQTT — the entire firmware freezes.
 //
 // Fix: a dedicated SSE task does all events.send() calls. The loop task copies
@@ -303,15 +297,6 @@ static esp_err_t handleCmd(PsychicRequest *req) {
   else if (!strcmp(cmd, "pump_auto_off")) { pumpAutoMode = false; changed = true; webLog("[UI] cmd: pump_auto_off"); }
   else if (!strcmp(cmd, "regulate_on"))  { regulating_power = true;  changed = true; persist = true; webLog("[UI] cmd: regulate_on"); }
   else if (!strcmp(cmd, "regulate_off")) { regulating_power = false; changed = true; persist = true; webLog("[UI] cmd: regulate_off"); }
-  else if (!strcmp(cmd, "drain_on")) {
-    int durSec = atoi(paramOr(req, "dur", "3"));
-    if (durSec < 1 || durSec > 60) durSec = 3;  // clamp to 1-60 seconds
-    drainPulseMs = durSec * 1000;
-    drainTriggerReq = true;
-    changed = true;
-    webLog("[UI] cmd: drain_on (%ds)", durSec);
-  }
-  else if (!strcmp(cmd, "drain_off"))    { drainCancelReq  = true;  changed = true; webLog("[UI] cmd: drain_off"); }
   else { webLog("[UI] cmd: unknown '%s'", cmd); return req->reply(400, "text/plain", "unknown cmd"); }
 
   if (persist) webserver_configSavePending = true;  // deferred to loop task
@@ -526,11 +511,11 @@ static esp_err_t handleConfig(PsychicRequest *req) {
   if (!doc["onewire_pin"].isNull()) {
     int n = doc["onewire_pin"];
     // Exclude input-only (34-39), flash SPI (6-11), UART0 (1,3), boot-strapping
-    // pins (0,2,12) and pins already used by other hardware: 13 = drain relay,
-    // 23 = pump, 21/22 = I2C DAC, 4/16/17/18/19/32 = W5500 SPI (net_manager.h).
+    // pins (0,2,12) and pins already used by other hardware: 23 = pump,
+    // 21/22 = I2C DAC, 4/16/17/18/19/32 = W5500 SPI (net_manager.h).
     // A bad pin is persisted to NVS and only applies at the NEXT boot — GPIO12
     // would prevent the device from booting at all.
-    static const uint8_t forbidden[] = {0, 1, 2, 3, 4, 12, 13, 16, 17, 18, 19, 21, 22, 23, 32};
+    static const uint8_t forbidden[] = {0, 1, 2, 3, 4, 12, 16, 17, 18, 19, 21, 22, 23, 32};
     bool usable = (n >= 0 && n <= 39) && !(n >= 6 && n <= 11) && !(n >= 34 && n <= 39);
     for (size_t i = 0; i < sizeof(forbidden); i++) {
       if (n == forbidden[i]) { usable = false; break; }

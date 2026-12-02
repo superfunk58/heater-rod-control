@@ -99,7 +99,6 @@ input:focus,select:focus{outline:none;border-color:#38bdf8}
 
 <div class="tabs">
   <button class="tab active" data-t="status">Status</button>
-  <button class="tab" data-t="drain">Entwässern</button>
   <button class="tab" data-t="hist">Verlauf</button>
   <button class="tab" data-t="cfg">Einstellungen</button>
 </div>
@@ -300,23 +299,6 @@ Sensor anfassen → der Wert in der Liste steigt → so identifizieren.
 
 <div class="card"><div class="title" style="display:flex;justify-content:space-between;align-items:center">Debug-Log<button id="bCrashLog" type="button" class="bg" style="font-size:12px;padding:6px 12px;min-height:auto">Crash-Log</button></div><div id="webLog" class="weblog-wrap"></div></div>
 
-</div>
-
-<div id="p-drain" class="pane">
-<div class="card"><div class="title">Entwässern Kompressor</div>
-<div class="hint" style="margin-bottom:12px;font-size:12px;color:#94a3b8;">
-Relais schaltet für gewählte Dauer ein, dann automatisch aus. Manuell abbrechbar.
-</div>
-<div class="row" style="margin-top:14px;gap:12px">
-<button id="bDrain1s" type="button" class="bg blg" style="flex:1;font-size:18px;padding:16px">1 Sekunde</button>
-<button id="bDrain2s" type="button" class="bg blg" style="flex:1;font-size:18px;padding:16px">2 Sekunden</button>
-<button id="bDrain3s" type="button" class="bg blg" style="flex:1;font-size:18px;padding:16px">3 Sekunden</button>
-<button id="bDrain10s" type="button" class="bg blg" style="flex:1;font-size:18px;padding:16px">10 Sekunden</button>
-</div>
-<div class="row" style="margin-top:12px">
-<button id="bDrainOff" type="button" class="bd blg" style="width:100%" disabled>Abbrechen</button>
-</div>
-</div>
 </div>
 
 <div id="p-hist" class="pane">
@@ -579,10 +561,6 @@ function render(s) {
     else if (s.volActive) { vst.textContent = '⚠️ Volatil – Heizung blockiert. Bereich: ' + s.powerRange + ' W · Mittel: ' + s.smoothedPowerdraw + ' W'; vst.style.color='#f87171'; }
     else { vst.textContent = '✓ Stabil. Bereich: ' + s.powerRange + ' W · Mittel: ' + s.smoothedPowerdraw + ' W'; vst.style.color='#4ade80'; }
   }
-  // Drain relay status — buttons always enabled (non-blocking drain)
-  if (s.drainActive !== undefined) {
-    $('bDrainOff').disabled = !s.drainActive;
-  }
 }
 
 function fmtUp(s) {
@@ -602,12 +580,6 @@ async function postCmd(cmd, dur = '') {
 $('bReg').onclick = () => postCmd(state.Regulating ? 'regulate_off' : 'regulate_on');
 $('bPumpMode').onclick = () => postCmd(state.pumpAutoMode !== false ? 'pump_auto_off' : 'pump_auto_on');
 $('bPump').onclick = () => postCmd(state.pumpmanualpower ? 'pump_off' : 'pump_on');
-$('bDrain1s').onclick = () => postCmd('drain_on', '1');
-$('bDrain2s').onclick = () => postCmd('drain_on', '2');
-$('bDrain3s').onclick = () => postCmd('drain_on', '3');
-$('bDrain10s').onclick = () => postCmd('drain_on', '10');
-$('bDrainOff').onclick = () => postCmd('drain_off');
-
 // MQTT status switch saves immediately (standalone toggle, not part of the main form)
 $('cMqttEn').onchange = (e) => {
   fetch('/api/config', {
