@@ -1,0 +1,7 @@
+{
+    "clangd.path": "/Users/bk/.platformio/packages/tool-clangd-esp/bin/clangd",
+    "clangd.arguments": [
+        "--compile-commands-dir=/Users/bk/Library/CloudStorage/Dropbox/Windsurf/heater-rod-control/.cache/clangd",
+        "--query-driver=/Users/bk/.platformio/packages/toolchain-*/bin/*,/Users/bk/.platformio/packages/tool-*/bin/*"
+    ]
+}
