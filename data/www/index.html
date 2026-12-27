@@ -153,7 +153,8 @@ input:focus,select:focus{outline:none;border-color:#38bdf8}
 <div class="m"><div class="ml">Gesamt seit Start</div><div id="vEnLife" class="mv">&mdash;</div></div>
 <div class="m"><div class="ml">Integriert seit</div><div id="vEnStart" class="mv" style="font-size:13px">&mdash;</div></div>
 </div>
-<div class="hint" style="margin-top:12px;font-size:12px;color:#94a3b8;font-weight:600;">Letzte Monate</div>
+<div class="hint" style="margin-top:12px;font-size:12px;color:#94a3b8;font-weight:600;">Letzte 12 Monate (integrierte Heizleistung)</div>
+<div style="position:relative;height:170px;margin-top:6px;background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:6px;"><canvas id="enChart"></canvas></div>
 <table id="tEnHistory" style="width:100%;border-collapse:collapse;font-size:13px;margin-top:6px;">
 <tbody></tbody>
 </table>
@@ -486,7 +487,7 @@ function render(s) {
     } else {
       $('vEnHistoryEmpty').style.display = 'none';
       // newest first
-      [...s.energy_history].reverse().forEach(h => {
+      [...s.energy_history].sort((a,b)=>((b.year||0)*12+(b.month||0))-((a.year||0)*12+(a.month||0))).forEach(h => {
         const tr = document.createElement('tr');
         tr.style.borderBottom = '1px solid #1e293b';
         const m = monthNames[(h.month||1)-1] || h.month;
@@ -510,6 +511,7 @@ function render(s) {
       });
     }
   }
+  renderEnergyChart(s);
   // Pump cycle countdown – visual banner
   if (s.nextCycleSec !== undefined) {
     const banner = $('pumpCountdownBanner');
@@ -561,6 +563,72 @@ function render(s) {
     else if (s.volActive) { vst.textContent = '⚠️ Volatil – Heizung blockiert. Bereich: ' + s.powerRange + ' W · Mittel: ' + s.smoothedPowerdraw + ' W'; vst.style.color='#f87171'; }
     else { vst.textContent = '✓ Stabil. Bereich: ' + s.powerRange + ' W · Mittel: ' + s.smoothedPowerdraw + ' W'; vst.style.color='#4ade80'; }
   }
+}
+
+// Rolling 12-month bar chart of integrated heater energy (kWh per month).
+// Window ends at the device's current month; the running month is highlighted.
+let enChartInst = null;
+let enChartSig = '';
+function renderEnergyChart(s) {
+  const cv = $('enChart');
+  if (!cv || typeof Chart === 'undefined') return;
+  let cy = s.energy_year, cm = s.energy_month;
+  if (!cy || !cm) {
+    const d = new Date();
+    cy = d.getFullYear(); cm = d.getMonth() + 1;
+  }
+  const names = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+  const map = {};
+  if (Array.isArray(s.energy_history)) {
+    s.energy_history.forEach(h => {
+      if (h.year && h.month) map[h.year * 12 + h.month] = h.wh;
+    });
+  }
+  if (s.energy_current_wh !== undefined && s.energy_year && s.energy_month) {
+    map[s.energy_year * 12 + s.energy_month] = s.energy_current_wh;
+  }
+  // year*12+month is a gapless linear month index for month in 1..12.
+  const curKey = cy * 12 + cm;
+  const labels = [], vals = [], cols = [];
+  for (let i = 11; i >= 0; i--) {
+    const k = curKey - i;
+    const y = Math.floor((k - 1) / 12);
+    const m = k - y * 12;
+    labels.push(names[m - 1] + ' ' + String(y).slice(2));
+    const wh = map[k];
+    vals.push(wh === undefined ? null : wh / 1000);
+    cols.push(k === curKey ? '#38bdf8' : '#0369a1');
+  }
+  const sig = JSON.stringify([labels, vals]);
+  if (sig === enChartSig && enChartInst) return;  // avoid re-render every second
+  enChartSig = sig;
+  const data = { labels: labels, datasets: [{ data: vals, backgroundColor: cols, borderWidth: 0, borderRadius: 3, maxBarThickness: 40 }] };
+  const tooltipLabel = (c) => {
+    const suffix = (c.dataIndex === 11) ? ' (laufender Monat)' : '';
+    return (c.parsed.y === null || c.parsed.y === undefined) ? 'keine Daten' : c.parsed.y.toFixed(2) + ' kWh' + suffix;
+  };
+  if (enChartInst) {
+    enChartInst.data = data;
+    enChartInst.update('none');
+    return;
+  }
+  enChartInst = new Chart(cv.getContext('2d'), {
+    type: 'bar',
+    data: data,
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: tooltipLabel } }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: '#94a3b8', font: { size: 10 } } },
+        y: { beginAtZero: true, grid: { color: '#1e293b' }, ticks: { color: '#94a3b8', font: { size: 10 }, callback: v => v + ' kWh' } }
+      }
+    }
+  });
 }
 
 function fmtUp(s) {

@@ -3,7 +3,7 @@
 // ----------------------------------------------------------------------------
 // Integrates the commanded heater power (`wattneeded`) over time using
 // millis() deltas. Persisted to NVS (namespace "energy") and snapshotted into
-// monthly chunks (last 6 months) on month rollover (NTP required).
+// monthly chunks (last 12 months) on month rollover (NTP required).
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -11,7 +11,7 @@
 
 namespace Energy {
 
-static constexpr size_t MONTHLY_CHUNKS = 6;
+static constexpr size_t MONTHLY_CHUNKS = 12;
 
 struct MonthlyChunk {
   uint16_t year;     // 1970..3000  (0 = empty)

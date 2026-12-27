@@ -250,7 +250,7 @@ void sendupdate(bool force)
   // a fixed buffer instead of the heap. sendupdate() runs at least every 2 s;
   // a heap-backed JsonDocument alloc+frees ~2 KB per call and slowly fragments
   // the heap. Only ever called from the loop task, so a shared arena is safe.
-  alignas(8) static uint8_t s_jsonArenaBuf[3072];
+  alignas(8) static uint8_t s_jsonArenaBuf[4096];
   static JsonArena s_jsonArena(s_jsonArenaBuf, sizeof(s_jsonArenaBuf));
   static JsonDocument doc(&s_jsonArena);
   s_jsonArena.reset();
@@ -624,7 +624,7 @@ void failsafe_off() {
     heatingStoppedAt = 0;       // Nachlauf unterdrücken
     cyclePumpActive = false;    // Zyklus abbrechen
     if (dacNeedsWrite) GP8413.setDACOutVoltage(0, 0);
-    digitalWrite(PUMP_PIN, pumpmanualpower ? LOW : HIGH);  // SSR low-level trigger: LOW=ON
+    digitalWrite(PUMP_PIN, pumpmanualpower ? HIGH : LOW);  // high-trigger relay: HIGH=ON
 }
 
 // Helper: write DAC with rate limiting; retries on next call if blocked.
@@ -807,8 +807,8 @@ void setup() {
   // the write because DACoutput (RAM) is already 0.
   GP8413.setDACOutVoltage(0, 0);
   pinMode(PUMP_PIN, OUTPUT);
-  digitalWrite(PUMP_PIN, HIGH);
-  gpio_pullup_en((gpio_num_t)PUMP_PIN);
+  digitalWrite(PUMP_PIN, LOW);   // high-trigger relay: LOW = off (safe state at boot)
+  gpio_pulldown_en((gpio_num_t)PUMP_PIN);
   failsafe_off();
 
   // Limit WiFiClient TCP timeout to 2s (default is 30-60s).
@@ -1237,7 +1237,7 @@ void loop() {
     webLog("[Pump] %s", pumpShouldBeOn ? "ON" : "OFF");
     lastPumpState = pumpShouldBeOn;
   }
-  digitalWrite(PUMP_PIN, pumpShouldBeOn ? LOW : HIGH);  // SSR low-level trigger: LOW=ON
+  digitalWrite(PUMP_PIN, pumpShouldBeOn ? HIGH : LOW);  // high-trigger relay: HIGH=ON
 
   // Any pump activity (manual/auto/cycle) resets the cycle timer: next scheduled
   // cycle runs PUMP_CYCLE_INTERVAL_MIN AFTER the last actual run, not on a

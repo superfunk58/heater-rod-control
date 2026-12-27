@@ -32,8 +32,13 @@ static void load() {
   s_startEpoch = p.getUInt  ("se", 0);
   s_curYear    = p.getUShort("cy", 0);
   s_curMonth   = p.getUChar ("cm", 0);
+  // Migration: firmware before schema "12 months" stored a 6-chunk blob.
+  // MonthlyChunk layout is unchanged, so the smaller legacy blob can be read
+  // as a positional prefix of the zeroed array (order oldest-first is kept).
+  static constexpr size_t LEGACY_CH_BLOB = 6 * sizeof(MonthlyChunk);
+  memset(s_chunks, 0, sizeof(s_chunks));
   size_t n = p.getBytes("ch", s_chunks, sizeof(s_chunks));
-  if (n != sizeof(s_chunks)) {
+  if (n != sizeof(s_chunks) && n != LEGACY_CH_BLOB) {
     memset(s_chunks, 0, sizeof(s_chunks));
   }
   p.end();
